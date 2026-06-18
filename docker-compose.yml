@@ -1,0 +1,151 @@
+# Virtual PM — single-host Compose topology (see docs/architecture.md §6).
+#
+#   nginx (TLS) ─┬─ /     → frontend (Next.js)
+#                ├─ /api  → api (FastAPI REST)
+#                └─ /mcp  → api (FastAPI-mounted FastMCP)
+#
+#   api + worker ──> db (Postgres + pgvector)   internal network only
+#                ──> redis (SAQ broker)          internal network only
+#                ──> embeddings (BGE-M3)         optional; app has a hash fallback
+#
+# Secrets come from backend/.env (copy backend/.env.example → backend/.env first).
+
+name: virtual-pm
+
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: vpm
+      POSTGRES_PASSWORD: vpm
+      POSTGRES_DB: virtual_pm
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U vpm -d virtual_pm"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - internal
+    # Intentionally NOT exposed externally — internal network only.
+
+  redis:
+    image: redis:7.2-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - internal
+
+  # Self-hosted BGE-M3 embeddings service: POST /embed {"texts":[...]} -> {"embeddings":[[...]]}
+  # (1024-dim multilingual dense vectors for JA<->EN cross-lingual matching). Large image
+  # (~5GB: CPU torch + ~2.2GB model baked in); first build is slow. The app still has a hash
+  # fallback if this is down, but real semantic detection requires it.
+  embeddings:
+    build:
+      context: ./embeddings
+      dockerfile: Dockerfile
+    expose:
+      - "8081"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8081/health').status==200 else 1)"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 120s
+    networks:
+      - internal
+
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    command: >
+      sh -c "alembic upgrade head &&
+             uvicorn app.main:app --host 0.0.0.0 --port 8000"
+    env_file:
+      - ./backend/.env
+    environment:
+      # Override the .env localhost defaults with the Compose service hostnames.
+      DATABASE_URL: postgresql+asyncpg://vpm:vpm@db:5432/virtual_pm
+      REDIS_URL: redis://redis:6379/0
+      EMBEDDINGS_URL: http://embeddings:8081
+      UPLOADS_DIR: /data/uploads
+    expose:
+      - "8000"
+    volumes:
+      - uploads:/data/uploads
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - internal
+
+  worker:
+    build:
+      context: ./backend
+      # Wave 1 uses the light image (plain-text ingestion). Wave 2 (multimodal: Docling/OCR/
+      # vision/transcripts) switches this to Dockerfile.worker.
+      dockerfile: Dockerfile
+    command: ["python", "-m", "scripts.run_worker"]
+    env_file:
+      - ./backend/.env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://vpm:vpm@db:5432/virtual_pm
+      REDIS_URL: redis://redis:6379/0
+      EMBEDDINGS_URL: http://embeddings:8081
+      UPLOADS_DIR: /data/uploads
+    volumes:
+      - uploads:/data/uploads
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      embeddings:
+        condition: service_healthy
+    networks:
+      - internal
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    environment:
+      # The browser reaches the API through nginx, so requests are same-origin (/api).
+      NEXT_PUBLIC_API_BASE: /api
+    expose:
+      - "3000"
+    depends_on:
+      - api
+    networks:
+      - internal
+
+  nginx:
+    image: nginx:alpine
+    volumes:
+      - ./deploy/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      # Mount TLS certs here and uncomment the 443 server block in nginx.conf:
+      # - ./deploy/certs:/etc/nginx/certs:ro
+    ports:
+      - "80:80"
+      - "443:443"
+    depends_on:
+      - api
+      - frontend
+    networks:
+      - internal
+
+volumes:
+  pgdata:
+  uploads:
+
+networks:
+  internal:
+    driver: bridge

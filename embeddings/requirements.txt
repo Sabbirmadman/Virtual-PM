@@ -1,0 +1,17 @@
+# BGE-M3 embeddings microservice dependencies.
+#
+# NOTE on torch: install the CPU-only build FIRST, from the PyTorch CPU index,
+# otherwise pip pulls the (huge) CUDA wheels. The Dockerfile does this for you:
+#
+#     pip install torch --index-url https://download.pytorch.org/whl/cpu
+#     pip install -r requirements.txt
+#
+# torch is intentionally NOT pinned here so the CPU index install above wins.
+#
+# We serve BGE-M3 via sentence-transformers (dense 1024-dim vectors). This avoids
+# FlagEmbedding, whose reranker import chain breaks against current transformers
+# (ImportError: is_torch_fx_available). sentence-transformers only loads the encoder.
+
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+sentence-transformers==3.3.1

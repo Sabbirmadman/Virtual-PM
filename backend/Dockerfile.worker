@@ -1,0 +1,27 @@
+# Worker image — runs the SAQ worker for the heavy [A] ingestion + [D] intelligence passes.
+# Same base as the API image but installs the `ingestion` extras (Docling/Unstructured/OCR libs).
+FROM python:3.12-slim
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PIP_NO_CACHE_DIR=1
+
+WORKDIR /app
+
+# Ingestion libs (Docling/Unstructured/PaddleOCR) pull in native deps — install build + media tooling.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        build-essential curl libgl1 libglib2.0-0 poppler-utils \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY pyproject.toml README.md ./
+COPY app ./app
+COPY migrations ./migrations
+COPY alembic.ini ./alembic.ini
+COPY scripts ./scripts
+
+# Install with the ingestion extras for the worker.
+RUN pip install --upgrade pip && pip install ".[ingestion]"
+
+# Start the SAQ worker (entrypoint guards a missing saq/queue during build).
+CMD ["python", "-m", "scripts.run_worker"]

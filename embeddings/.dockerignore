@@ -1,0 +1,16 @@
+# Keep the build context tiny — model weights are fetched during the build,
+# not copied from the host.
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+env/
+.git/
+.gitignore
+*.md
+.DS_Store
+models/
+*.log
+.env

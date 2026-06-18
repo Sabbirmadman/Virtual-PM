@@ -1,0 +1,69 @@
+[project]
+name = "virtual-pm"
+version = "0.1.0"
+description = "AI Requirements Manager (Virtual PM) — core backend, pipeline, and MCP server"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    # --- Core API ---
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.34",
+    "pydantic>=2.10",
+    "pydantic-settings>=2.7",
+    "python-multipart>=0.0.18",
+    # --- Database ---
+    "sqlalchemy[asyncio]>=2.0.36",
+    "asyncpg>=0.30",
+    "aiosqlite>=0.20",
+    "alembic>=1.14",
+    "pgvector>=0.3.6",
+    "greenlet>=3.1",
+    # --- LLM (provider-agnostic) ---
+    "instructor>=1.7",
+    "openai>=1.59",
+    "anthropic>=0.42",
+    "tenacity>=9.0",
+    # --- Async jobs (SAQ replaces the plan's maintenance-only arq; see docs/decisions.md) ---
+    "saq>=0.22",
+    "redis>=5.2",
+    # --- Embeddings client (BGE-M3 served separately; HTTP client only here) ---
+    "httpx>=0.28",
+    # --- Graph + clustering (graspologic = MIT-licensed native Leiden; see docs/decisions.md) ---
+    "networkx>=3.4",
+    "graspologic>=3.4",
+    # --- MCP server ---
+    "mcp>=1.2",
+    # --- Misc ---
+    "python-dotenv>=1.0",
+    "structlog>=24.4",
+]
+
+[project.optional-dependencies]
+ingestion = [
+    # Heavy parse/OCR libs live in the worker image (kept optional for the API image).
+    "docling>=2.15",
+    "unstructured>=0.16",
+]
+dev = [
+    "pytest>=8.3",
+    "pytest-asyncio>=0.25",
+    "httpx>=0.28",
+    "ruff>=0.9",
+    "mypy>=1.14",
+    "aiosqlite>=0.20",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["app"]
